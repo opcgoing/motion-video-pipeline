@@ -1,0 +1,29 @@
+# dependencies
+node_modules/
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# pipeline outputs. Templates and scripts stay tracked.
+/build/
+/output/
+build/frames/
+frame_*.png
+
+# rendered films
+final_video.mp4
+**/final_video.mp4
+
+# os junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+
+# editor
+.idea/
+.vscode/

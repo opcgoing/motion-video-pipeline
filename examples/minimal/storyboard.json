@@ -1,0 +1,98 @@
+{
+  "meta": {
+    "title": "示例：动效管线怎么交接",
+    "width": 1080,
+    "height": 1920,
+    "fps": 24,
+    "durationSec": 8.0,
+    "voiceover": null,
+    "bgm": null,
+    "script": null,
+    "style": "暗色极简科技卡片风",
+    "styleRule": "brief 指定暗色科技风",
+    "subtitleSafeArea": "避开画面底部 20%",
+    "phase": 1,
+    "confirmRequired": true,
+    "notes": "仓库示例用的缩短分镜，用来展示 JSON 形状。不是某次真实成片。确认前不要渲染。"
+  },
+  "assetsAvailable": [],
+  "scenes": [
+    {
+      "id": "s01_hook",
+      "startSec": 0.0,
+      "endSec": 2.6,
+      "assets": [],
+      "fallbackVisual": "暗色径向渐变加缓慢网格；中央磨砂卡片写「先看结构」；右上角多层描边的片场标记 SVG",
+      "visualPrompt": "开场说明这是一支讲管线的示例短片",
+      "motionCue": "0-0.45s 卡片弹簧过冲入场；停留期呼吸缩放和网格漂移；2.32-2.6s 卡片向左滑出淡出",
+      "narration": "先看结构，再谈风格",
+      "subtitles": [
+        {
+          "startSec": 0.0,
+          "endSec": 2.6,
+          "text": "先看结构，再谈风格"
+        }
+      ],
+      "sfxCues": [
+        {
+          "atSec": 0.08,
+          "id": "whoosh"
+        }
+      ]
+    },
+    {
+      "id": "s02_three_steps",
+      "startSec": 2.6,
+      "endSec": 5.4,
+      "assets": [],
+      "fallbackVisual": "三张叠放的步骤卡：交接单、素材、一句话。缺图时不留空框",
+      "visualPrompt": "把使用者的三步交接讲清楚",
+      "motionCue": "三张卡每隔约 0.7 秒弹入；数字用滚动而不是瞬间跳变；结尾被下一幕从右侧推走",
+      "narration": "交接单，素材，一句确认",
+      "subtitles": [
+        {
+          "startSec": 2.6,
+          "endSec": 5.4,
+          "text": "交接单，素材，一句确认"
+        }
+      ],
+      "sfxCues": [
+        {
+          "atSec": 2.7,
+          "id": "tick"
+        },
+        {
+          "atSec": 3.5,
+          "id": "tick"
+        },
+        {
+          "atSec": 4.3,
+          "id": "tick"
+        }
+      ]
+    },
+    {
+      "id": "s03_output",
+      "startSec": 5.4,
+      "endSec": 8.0,
+      "assets": [],
+      "fallbackVisual": "片尾卡：路径 output/final_video.mp4，底部 20% 留空",
+      "visualPrompt": "告诉观众成片在哪里，并提醒要先确认分镜",
+      "motionCue": "路径文字逐段亮起；卡片微幅悬浮；最后 0.25 秒缩小淡出",
+      "narration": "确认之后，去 output 拿成片",
+      "subtitles": [
+        {
+          "startSec": 5.4,
+          "endSec": 8.0,
+          "text": "确认之后，去 output 拿成片"
+        }
+      ],
+      "sfxCues": [
+        {
+          "atSec": 5.5,
+          "id": "pop"
+        }
+      ]
+    }
+  ]
+}

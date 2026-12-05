@@ -1,0 +1,21 @@
+{
+  "name": "motion-video-pipeline",
+  "version": "1.0.0",
+  "description": "用 HTML5 确定性动效逐帧渲染短视频的 Agent 技能与脚本。不依赖生成式视频模型。",
+  "license": "MIT",
+  "author": "opcgoing (https://opcgoing.com)",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "render": "node scripts/render_frames.js",
+    "compose": "python3 scripts/compose_mp4.py",
+    "film": "node scripts/render_frames.js && python3 scripts/compose_mp4.py",
+    "sfx:placeholders": "python3 scripts/make_placeholder_sfx.py",
+    "check:skill": "node scripts/check_skill_sync.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}

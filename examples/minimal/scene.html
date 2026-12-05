@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>motion-video-pipeline 最小示例</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070a12;
+      color: #f4f7fb;
+      font-family: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    #grid, #glow {
+      position: absolute;
+      inset: -8%;
+    }
+    #glow {
+      background:
+        radial-gradient(circle at 50% 28%, rgba(61, 231, 255, 0.16), transparent 42%),
+        radial-gradient(circle at 70% 62%, rgba(255, 77, 154, 0.12), transparent 36%);
+    }
+    #grid {
+      background-image:
+        linear-gradient(rgba(61, 231, 255, 0.09) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(61, 231, 255, 0.09) 1px, transparent 1px);
+      background-size: 72px 72px;
+      opacity: 0.55;
+    }
+    #card {
+      position: absolute;
+      left: 11%;
+      width: 78%;
+      top: 18%;
+      height: auto;
+      padding: 48px 44px 44px;
+      box-sizing: border-box;
+      border-radius: 28px;
+      background: rgba(18, 24, 38, 0.88);
+      border: 1px solid rgba(61, 231, 255, 0.35);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+    }
+    .kicker {
+      margin: 0 0 4%;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      font-size: 22px;
+      color: #3de7ff;
+    }
+    h1 {
+      margin: 0;
+      font-size: 72px;
+      overflow-wrap: break-word;
+      line-height: 1.12;
+      font-weight: 700;
+      white-space: pre-line;
+    }
+    #mark {
+      position: absolute;
+      right: 8%;
+      top: 7%;
+      width: 92px;
+      height: 92px;
+    }
+    #subtitle {
+      position: absolute;
+      left: 10%;
+      width: 80%;
+      top: 74%;
+      text-align: center;
+      font-size: 36px;
+      line-height: 1.35;
+      font-weight: 650;
+    }
+    #steps {
+      display: flex;
+      gap: 3%;
+      margin-top: 8%;
+    }
+    .step {
+      flex: 1;
+      padding: 16px 12px 18px;
+      border-radius: 16px;
+      background: rgba(7, 10, 18, 0.55);
+      border: 1px solid rgba(244, 247, 251, 0.12);
+      text-align: center;
+    }
+    .step b {
+      display: block;
+      font-size: 40px;
+      color: #3de7ff;
+    }
+    .step span {
+      display: block;
+      margin-top: 6px;
+      font-size: 26px;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="glow"></div>
+    <div id="grid"></div>
+    <svg id="mark" viewBox="0 0 92 92" aria-hidden="true">
+      <defs>
+        <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#3de7ff"/>
+          <stop offset="1" stop-color="#ff4d9a"/>
+        </linearGradient>
+      </defs>
+      <circle cx="46" cy="46" r="34" fill="none" stroke="url(#ring)" stroke-width="3"/>
+      <circle cx="46" cy="46" r="22" fill="none" stroke="#f4f7fb" stroke-opacity="0.35" stroke-width="1.5"/>
+      <path d="M40 34 L62 46 L40 58 Z" fill="none" stroke="#f4f7fb" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M28 46 H36" stroke="#3de7ff" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <article id="card">
+      <p class="kicker" id="kicker"></p>
+      <h1 id="title"></h1>
+      <div id="steps"></div>
+    </article>
+    <div id="subtitle"></div>
+  </div>
+  <script>
+    // 秒数必须与同目录 storyboard.json 一致。正式片子由 Agent 按分镜生成页面，不要靠 requestAnimationFrame 累加时间。
+    const SCENES = [
+      {
+        id: "s01_hook",
+        start: 0,
+        end: 2.6,
+        kicker: "示例",
+        title: "先看结构\n再谈风格",
+        subtitle: "先看结构，再谈风格",
+        steps: []
+      },
+      {
+        id: "s02_three_steps",
+        start: 2.6,
+        end: 5.4,
+        kicker: "三步",
+        title: "三件事",
+        subtitle: "交接单，素材，一句确认",
+        steps: [
+          { n: "01", label: "交接单" },
+          { n: "02", label: "素材" },
+          { n: "03", label: "确认" }
+        ]
+      },
+      {
+        id: "s03_output",
+        start: 5.4,
+        end: 8.0,
+        kicker: "成片",
+        title: "output/\nfinal_video.mp4",
+        subtitle: "确认之后，去 output 拿成片",
+        steps: []
+      }
+    ];
+
+    function clamp01(x) {
+      return Math.max(0, Math.min(1, x));
+    }
+
+    function easeOutBack(t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function sceneAt(timeSec) {
+      for (const scene of SCENES) {
+        if (timeSec >= scene.start && timeSec < scene.end) return scene;
+      }
+      return SCENES[SCENES.length - 1];
+    }
+
+    window.renderAt = function renderAt(timeSec) {
+      const scene = sceneAt(timeSec);
+      const local = timeSec - scene.start;
+      const dur = scene.end - scene.start;
+      const enter = easeOutBack(clamp01(local / 0.45));
+      const exit = clamp01((local - (dur - 0.28)) / 0.28);
+      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.012;
+      const drift = (timeSec * 18) % 72;
+
+      document.getElementById("grid").style.backgroundPosition = drift + "px " + drift * 0.6 + "px";
+      document.getElementById("kicker").textContent = scene.kicker;
+      document.getElementById("title").textContent = scene.title;
+      document.getElementById("subtitle").textContent = scene.subtitle;
+
+      const steps = document.getElementById("steps");
+      steps.innerHTML = "";
+      scene.steps.forEach((step, index) => {
+        const born = clamp01((local - 0.25 - index * 0.7) / 0.4);
+        const node = document.createElement("div");
+        node.className = "step";
+        node.style.opacity = String(born);
+        node.style.transform = "translateY(" + ((1 - easeOutBack(born)) * 28) + "px)";
+        const count = document.createElement("b");
+        count.textContent = step.n;
+        const label = document.createElement("span");
+        label.textContent = step.label;
+        node.append(count, label);
+        steps.append(node);
+      });
+
+      const slide = exit * -80;
+      const card = document.getElementById("card");
+      card.style.opacity = String(enter * (1 - exit));
+      card.style.transform = "translateX(" + ((1 - enter) * 64 + slide) + "px) scale(" + (breathe * (1 - exit * 0.06)) + ")";
+      document.getElementById("mark").style.transform = "rotate(" + (timeSec * 18) + "deg) scale(" + breathe + ")";
+      document.getElementById("subtitle").style.opacity = String(clamp01(local / 0.25) * (1 - exit));
+    };
+  </script>
+</body>
+</html>
