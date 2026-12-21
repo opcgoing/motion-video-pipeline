@@ -1,5 +1,5 @@
 {
-  "name": "motion-video-pipeline",
+  "name": "motionpipe",
   "version": "1.1.0",
   "description": "用 HTML5 确定性动效逐帧渲染短视频的 Agent 技能与脚本。不依赖生成式视频模型。",
   "license": "MIT",

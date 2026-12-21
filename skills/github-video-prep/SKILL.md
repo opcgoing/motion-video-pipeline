@@ -1,12 +1,12 @@
 ---
 name: github-video-prep
-description: 针对 GitHub 开源项目或技术工具分享视频的前置筹备工作流。按顺序执行三步：1）解析项目抓取核心信息与卖点；2）撰写适合 Motion 动效表现的高完播口播稿；3）拆解结构化分镜与素材清单，自动生成下游 motion-video-pipeline 所需的 brief.md、assets/script.txt 与 build/storyboard.json 初稿。
+description: 针对 GitHub 开源项目或技术工具分享视频的前置筹备工作流。按顺序执行三步：1）解析项目抓取核心信息与卖点；2）撰写适合 Motion 动效表现的高完播口播稿；3）拆解结构化分镜与素材清单，自动生成下游 motionpipe 所需的 brief.md、assets/script.txt 与 build/storyboard.json 初稿。
 ---
 
 # GitHub 开源项目视频 · 前置素材与脚本筹备工作流
 
 ## 1. 工作流定位与衔接约定
-- **职责边界**：本 Skill 专注于“从项目链接到标准交付包”的前置策划与素材筹备；视频画面渲染与 MP4 封装由下游 `motion-video-pipeline` 负责。
+- **职责边界**：本 Skill 专注于“从项目链接到标准交付包”的前置策划与素材筹备；视频画面渲染与 MP4 封装由下游 `motionpipe` 负责。
 - **标准输出物**：执行完毕后，必须在当前项目目录自动创建并写入以下文件，确保下游 Skill 可无缝接管：
   - `brief.md`（标准化交接单）
   - `assets/script.txt`（定稿口播逐字稿）
@@ -53,4 +53,4 @@ description: 针对 GitHub 开源项目或技术工具分享视频的前置筹�
 3. **自动生成下游交接文件**：
    - 自动创建目录并写入 `brief.md`（自动勾选“已有逐字稿 `assets/script.txt`”模式）与 `build/storyboard.json` 初稿。
    - 向用户输出**《筹备完成报告》**，提示：
-     > “筹备已完成！你可以按清单把截图/录屏和配音文件放入 `assets/`（不放也可直接走纯代码兜底），准备好后直接对我说：**‘按 `motion-video-pipeline` 开始生成分镜并渲染导出视频’**。”
+     > “筹备已完成！你可以按清单把截图/录屏和配音文件放入 `assets/`（不放也可直接走纯代码兜底），准备好后直接对我说：**‘按 `motionpipe` 开始生成分镜并渲染导出视频’**。”

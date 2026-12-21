@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const skills = ['github-video-prep', 'motion-video-pipeline'];
+const skills = ['github-video-prep', 'motionpipe'];
 
 function read(file) {
   if (!fs.existsSync(file)) {

@@ -1,5 +1,5 @@
 ---
-name: motion-video-pipeline
+name: motionpipe
 description: 根据用户提供的交接单（brief.md）与素材目录（assets/），自动或参考样例匹配视觉动效风格，规划音画严格对齐的结构化分镜（storyboard.json），生成 HTML/SVG/Canvas 时间轴驱动的确定性 Motion 动效网页，并渲染导出高质量 MP4 成片。
 ---
 
