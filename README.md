@@ -191,6 +191,6 @@ npm run check:skill
 
 [MIT License](LICENSE)。Copyright (c) 2026 opcgoing.
 
-作者：opcgoing（@bigwhiteleo） · https://opcgoing.com
+作者：Opc Ming（@opcgoing） 
 
 建议的 GitHub 仓库名：`motionpipe`。
