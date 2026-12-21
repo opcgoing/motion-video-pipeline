@@ -1,45 +1,26 @@
 #!/usr/bin/env python3
 """把 build/frames 的 PNG 序列和可选音轨封装成 output/final_video.mp4。
 
-用法：
-  python3 scripts/compose_mp4.py
-  python3 scripts/compose_mp4.py --storyboard build/storyboard.json --frames build/frames --output output/final_video.mp4
-
-读取 build/storyboard.json 的 meta.fps。画面时长以实际帧数 / fps 为准。
-旁白默认 assets/voiceover.mp3，BGM 默认 assets/bgm.mp3（也接受 wav/m4a/aac/ogg/flac）。
-meta.voiceover / meta.bgm 可改成相对或绝对路径。
-音效优先 sfx/<id>.wav，其次 assets/sfx/。同名文件优先；否则按 sfx/README.md 的别名
-落到 whoosh / pop / tick。缺失的音轨跳过，不中断。
-
-有旁白且有 BGM 时对 BGM 做 sidechain ducking（人声大时压低背景）。
-没有任何音轨时只编码视频。
-
-视频：libx264、yuv420p、CRF 18、preset medium、+faststart。
-有音轨时：AAC 192k。
+时长优先读 meta.totalDurationSec，也接受旧字段 meta.durationSec。
+旁白查找：meta.audioSource、旧字段 meta.voiceover、assets/voiceover.*、build/voiceover.*。
+BGM 查找：meta.bgm、assets/bgm.*。扩展名接受 mp3/wav/ogg/m4a/aac/flac。
+音效读取 sfxCues[].type 或旧字段 sfxCues[].id，先找同名文件，再按别名落到 whoosh/pop/tick。
+字幕不在这里封装；画面上的字幕应已画进 scene.html。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import shutil
 import subprocess
 import sys
-import wave
 from pathlib import Path
 
-try:
-    import numpy as np
-except ImportError:
-    print("缺少 numpy。请运行：python3 -m pip install -r requirements.txt", file=sys.stderr)
-    raise SystemExit(1)
 
-SR = 44100
-AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac")
-FRAME_RE = re.compile(r"^frame_(\d+)\.png$")
+AUDIO_EXTS = [".wav", ".mp3", ".ogg", ".m4a", ".aac", ".flac"]
 
-# 分镜 cue id 没有同名文件时，才落到这三份占位音效。同名文件始终优先。
+# 分镜 cue 没有同名文件时，才落到这三份占位音效。同名文件始终优先。
 SFX_ALIASES = {
     "whoosh": "whoosh",
     "whoosh_in": "whoosh",
@@ -55,363 +36,343 @@ SFX_ALIASES = {
 }
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="将逐帧 PNG 与音轨封装为 MP4")
-    parser.add_argument("--root", type=Path, default=None, help="项目根目录，默认是脚本的上一级")
-    parser.add_argument("--storyboard", type=Path, default=None, help="分镜 JSON")
-    parser.add_argument("--frames", type=Path, default=None, help="PNG 帧目录")
-    parser.add_argument("--output", type=Path, default=None, help="成片路径")
-    return parser.parse_args()
+def run_cmd(cmd: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        check=True,
+        text=True,
+        capture_output=capture,
+    )
 
 
-def die(message: str) -> None:
-    print(message, file=sys.stderr)
-    raise SystemExit(1)
+def check_binaries() -> None:
+    for tool in ("ffmpeg", "ffprobe"):
+        if shutil.which(tool) is None:
+            print(f"[compose_mp4] 错误: 未在 PATH 中找到 {tool}，请先安装并配置环境变量。")
+            sys.exit(1)
 
 
-def load_storyboard(path: Path) -> dict:
-    if not path.is_file():
-        die(f"找不到分镜：{path}\n请先完成阶段一，写出 build/storyboard.json。")
-    text = path.read_text(encoding="utf-8-sig")
+def probe_duration(media_path: Path) -> float | None:
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        die(f"分镜不是合法 JSON：{path}\n{exc}")
-    if not isinstance(data, dict) or not isinstance(data.get("meta"), dict):
-        die(f"分镜缺少 meta：{path}")
-    return data
-
-
-def require_ffmpeg() -> None:
-    if shutil.which("ffmpeg") is None:
-        die("找不到 ffmpeg。请先安装 ffmpeg，并确认它在 PATH 里。")
-
-
-def load_wav_mono(path: Path, sr: int = SR) -> np.ndarray:
-    try:
-        raw = subprocess.check_output(
+        res = run_cmd(
             [
-                "ffmpeg",
+                "ffprobe",
                 "-v",
                 "error",
-                "-i",
-                str(path),
-                "-ac",
-                "1",
-                "-ar",
-                str(sr),
-                "-f",
-                "f32le",
-                "-",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(media_path),
             ],
-            stderr=subprocess.PIPE,
+            capture=True,
         )
-    except subprocess.CalledProcessError as exc:
-        err = exc.stderr.decode("utf-8", errors="replace").strip()
-        die(f"无法解码音频：{path}\n{err}")
-    if not raw:
-        return np.zeros(0, dtype=np.float32)
-    return np.frombuffer(raw, dtype=np.float32).copy()
-
-
-def fit(samples: np.ndarray, n: int) -> np.ndarray:
-    if samples.size < n:
-        return np.pad(samples, (0, n - samples.size))
-    return samples[:n]
-
-
-def sidechain_duck(voice: np.ndarray, sr: int) -> np.ndarray:
-    """人声包络越大，BGM 增益越低。攻击较快，释放较慢。"""
-    win = max(1, int(0.02 * sr))
-    env = np.abs(voice)
-    kernel = np.ones(win, dtype=np.float32) / float(win)
-    smooth = np.convolve(env, kernel, mode="same")
-    peak = float(smooth.max()) + 1e-6
-    duck = np.clip(1.0 - (smooth / peak) * 0.85, 0.12, 1.0).astype(np.float32)
-    for i in range(1, duck.shape[0]):
-        if duck[i] < duck[i - 1]:
-            duck[i] = duck[i - 1] * 0.7 + duck[i] * 0.3
-        else:
-            duck[i] = duck[i - 1] * 0.95 + duck[i] * 0.05
-    return duck
-
-
-def resolve_explicit(root: Path, value) -> Path | None:
-    if value is None or value == "":
+        val = float(res.stdout.strip())
+        return val if val > 0 else None
+    except Exception:
         return None
-    path = Path(str(value))
-    if not path.is_absolute():
-        path = root / path
-    return path
 
 
-def find_by_stem(folder: Path, stem: str) -> Path | None:
-    if not folder.is_dir():
+def resolve_explicit(project_dir: Path, value) -> Path | None:
+    if not isinstance(value, str) or not value.strip():
         return None
-    for ext in AUDIO_EXTS:
-        candidate = folder / f"{stem}{ext}"
-        if candidate.is_file():
-            return candidate
+    path = Path(value.strip())
+    return path if path.is_absolute() else project_dir / path
+
+
+def first_existing(candidates: list[Path]) -> Path | None:
+    seen: set[Path] = set()
+    for cand in candidates:
+        resolved = cand.resolve() if cand.exists() else cand
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if cand.exists() and cand.is_file() and cand.stat().st_size > 0:
+            return cand
     return None
 
 
-def resolve_bed(root: Path, explicit, default_stem: str) -> Path | None:
-    pointed = resolve_explicit(root, explicit)
+def stem_candidates(folder: Path, stem: str) -> list[Path]:
+    return [folder / f"{stem}{ext}" for ext in AUDIO_EXTS]
+
+
+def resolve_voiceover(project_dir: Path, meta: dict) -> Path | None:
+    candidates: list[Path] = []
+    for key in ("audioSource", "voiceover"):
+        pointed = resolve_explicit(project_dir, meta.get(key))
+        if pointed is not None:
+            candidates.append(pointed)
+    candidates.extend(stem_candidates(project_dir / "assets", "voiceover"))
+    candidates.extend(stem_candidates(project_dir / "build", "voiceover"))
+    return first_existing(candidates)
+
+
+def resolve_bgm(project_dir: Path, meta: dict) -> Path | None:
+    candidates: list[Path] = []
+    pointed = resolve_explicit(project_dir, meta.get("bgm"))
     if pointed is not None:
-        if pointed.is_file():
-            return pointed
-        print(f"警告：指定的音频不存在，跳过 {pointed}")
-        return None
-    return find_by_stem(root / "assets", default_stem)
+        candidates.append(pointed)
+    candidates.extend(stem_candidates(project_dir / "assets", "bgm"))
+    return first_existing(candidates)
 
 
-def sfx_dirs(root: Path) -> list[Path]:
-    found = []
-    for folder in (root / "sfx", root / "assets" / "sfx"):
+def sfx_dirs(project_dir: Path) -> list[Path]:
+    found: list[Path] = []
+    for folder in (project_dir / "sfx", project_dir / "assets" / "sfx"):
         if folder.is_dir():
             found.append(folder)
     return found
 
 
-def find_sfx(folders: list[Path], cue_id: str) -> Path | None:
-    names = [cue_id]
-    alias = SFX_ALIASES.get(cue_id)
+def resolve_sfx_file(sfx_folders: list[Path], cue_name: str) -> Path | None:
+    if not sfx_folders or not cue_name:
+        return None
+    names = [cue_name]
+    alias = SFX_ALIASES.get(cue_name)
     if alias and alias not in names:
         names.append(alias)
-    for name in names:
-        for folder in folders:
-            hit = find_by_stem(folder, name)
-            if hit is not None:
-                return hit
+    raw = Path(cue_name)
+    for folder in sfx_folders:
+        if raw.suffix.lower() in AUDIO_EXTS:
+            direct = folder / raw.name
+            if direct.exists() and direct.is_file():
+                return direct
+        for name in names:
+            for ext in AUDIO_EXTS:
+                cand = folder / f"{name}{ext}"
+                if cand.exists() and cand.is_file():
+                    return cand
     return None
 
 
-def collect_frames(frames_dir: Path) -> tuple[int, int]:
-    if not frames_dir.is_dir():
-        die(f"找不到帧目录：{frames_dir}\n请先运行 node scripts/render_frames.js")
-    found: list[tuple[int, str]] = []
-    for entry in frames_dir.iterdir():
-        match = FRAME_RE.match(entry.name)
-        if match and entry.is_file():
-            found.append((int(match.group(1)), entry.name))
-    if not found:
-        die(f"{frames_dir} 里没有 frame_#####.png。请先截帧。")
-    found.sort()
-    indexes = [item[0] for item in found]
-    if indexes[0] != 0 or indexes != list(range(indexes[-1] + 1)):
-        missing = [i for i in range(indexes[0], indexes[-1] + 1) if i not in set(indexes)]
-        preview = ", ".join(str(i) for i in missing[:8])
-        die(
-            "帧序列必须从 frame_00000.png 连续编号。"
-            f"当前范围 {indexes[0]}–{indexes[-1]}，缺失示例：{preview or '起点不是 0'}"
-        )
-    widths = {len(FRAME_RE.match(name).group(1)) for _, name in found}
-    if len(widths) != 1:
-        die(f"帧文件名位数不一致：{sorted(widths)}")
-    return widths.pop(), len(found)
+def cue_name(cue: dict) -> str:
+    for key in ("type", "id"):
+        value = cue.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
-def warn_timeline(scenes: list, duration_hint: float | None) -> None:
-    prev = None
-    for scene in scenes:
+def collect_sfx_events(project_dir: Path, storyboard: dict, total_duration: float) -> list[tuple[Path, float, float]]:
+    folders = sfx_dirs(project_dir)
+    events: list[tuple[Path, float, float]] = []
+    for scene in storyboard.get("scenes", []):
         if not isinstance(scene, dict):
             continue
-        try:
-            start = float(scene.get("startSec", 0))
-            end = float(scene.get("endSec", start))
-        except (TypeError, ValueError):
-            print(f"警告：分镜时间不是数字 {scene.get('id')}")
+        cues = scene.get("sfxCues") or []
+        for cue in cues:
+            if not isinstance(cue, dict):
+                continue
+            name = cue_name(cue)
+            at_sec = cue.get("atSec")
+            if at_sec is None:
+                continue
+            try:
+                at_val = float(at_sec)
+            except (TypeError, ValueError):
+                continue
+            if at_val < 0 or at_val >= total_duration:
+                continue
+            sfx_path = resolve_sfx_file(folders, name)
+            if sfx_path is None:
+                if name:
+                    print(f"[compose_mp4] 跳过音效 {name}（sfx/ 与 assets/sfx/ 都没有）")
+                continue
+            vol = cue.get("volume", 0.6)
+            try:
+                vol_val = max(0.0, min(2.0, float(vol)))
+            except (TypeError, ValueError):
+                vol_val = 0.6
+            events.append((sfx_path, at_val, vol_val))
+    return events
+
+
+def read_duration(meta: dict) -> float:
+    for key in ("totalDurationSec", "durationSec"):
+        value = meta.get(key)
+        if value is None or value == "":
             continue
-        if end < start:
-            print(f"警告：分镜结束早于开始 {scene.get('id')}")
-        if prev is not None and abs(start - prev) > 0.05:
-            print(f"警告：分镜时间不连续 {prev:.3f} -> {start:.3f}（{scene.get('id')}）")
-        prev = end
-    if duration_hint is not None and prev is not None and abs(prev - duration_hint) > 0.08:
-        print(f"警告：最后一幕结束于 {prev:.3f}s，meta.durationSec 为 {duration_hint:.3f}s")
-
-
-def write_wav(path: Path, samples: np.ndarray, sr: int = SR) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pcm = (np.clip(samples, -1, 1) * 32767.0).astype(np.int16)
-    with wave.open(str(path), "wb") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(sr)
-        handle.writeframes(pcm.tobytes())
-
-
-def encode(frames_dir: Path, pad: int, fps: float, out: Path, mix_path: Path | None) -> None:
-    pattern = frames_dir / f"frame_%0{pad}d.png"
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-v",
-        "error",
-        "-framerate",
-        f"{fps:g}",
-        "-start_number",
-        "0",
-        "-i",
-        str(pattern),
-    ]
-    if mix_path is not None:
-        cmd += ["-i", str(mix_path)]
-    cmd += [
-        "-map",
-        "0:v",
-    ]
-    if mix_path is not None:
-        cmd += ["-map", "1:a"]
-    cmd += [
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-crf",
-        "18",
-        "-preset",
-        "medium",
-        "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        "-movflags",
-        "+faststart",
-    ]
-    if mix_path is not None:
-        cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
-    cmd.append(str(out))
-    print("running", " ".join(cmd))
-    try:
-        subprocess.check_call(cmd)
-    except subprocess.CalledProcessError:
-        die("ffmpeg 封装失败。")
+        try:
+            duration = float(value)
+        except (TypeError, ValueError):
+            continue
+        if duration > 0:
+            return duration
+    return 0.0
 
 
 def main() -> None:
-    args = parse_args()
-    root = (args.root or Path(__file__).resolve().parent.parent).resolve()
-    storyboard_path = (args.storyboard or (root / "build" / "storyboard.json")).resolve()
-    frames_dir = (args.frames or (root / "build" / "frames")).resolve()
-    out = (args.output or (root / "output" / "final_video.mp4")).resolve()
+    parser = argparse.ArgumentParser(description="将渲染帧序列与音轨合成为最终 MP4")
+    parser.add_argument("--project-dir", "--root", dest="project_dir", default=".", help="项目根目录路径")
+    args = parser.parse_args()
 
-    require_ffmpeg()
-    board = load_storyboard(storyboard_path)
-    meta = board["meta"]
-    try:
-        fps = float(meta["fps"])
-    except (KeyError, TypeError, ValueError):
-        die("storyboard.meta.fps 必须是正数")
-    if not np.isfinite(fps) or fps <= 0:
-        die("storyboard.meta.fps 必须是正数")
+    check_binaries()
 
-    duration_hint = None
-    if meta.get("durationSec") is not None:
-        try:
-            duration_hint = float(meta["durationSec"])
-        except (TypeError, ValueError):
-            print("警告：meta.durationSec 不是数字，将改用帧数 / fps")
+    project_dir = Path(args.project_dir).resolve()
+    storyboard_path = project_dir / "build" / "storyboard.json"
+    frames_dir = project_dir / "build" / "frames"
+    output_dir = project_dir / "output"
+    output_mp4 = output_dir / "final_video.mp4"
 
-    scenes = board.get("scenes") or []
-    if not isinstance(scenes, list):
-        die("storyboard.scenes 必须是数组")
-    warn_timeline(scenes, duration_hint)
+    if not storyboard_path.exists():
+        print(f"[compose_mp4] 错误: 未找到 {storyboard_path}")
+        sys.exit(1)
 
-    pad, count = collect_frames(frames_dir)
-    video_duration = count / fps
-    if duration_hint is not None and abs(video_duration - duration_hint) > (1.5 / fps):
-        print(
-            f"警告：帧数对应 {video_duration:.3f}s，meta.durationSec 为 {duration_hint:.3f}s。"
-            "音频按实际帧长对齐。"
-        )
+    storyboard = json.loads(storyboard_path.read_text(encoding="utf-8"))
+    meta = storyboard.get("meta", {})
+    fps = int(meta.get("fps") or 60)
+    total_duration = read_duration(meta)
 
-    n = int(round(video_duration * SR))
-    if n < 1:
-        die("音频采样长度为 0")
+    png_files = sorted(frames_dir.glob("frame_*.png"))
+    if not png_files:
+        print(f"[compose_mp4] 错误: {frames_dir} 下没有找到 frame_*.png")
+        sys.exit(1)
 
-    voice_path = resolve_bed(root, meta.get("voiceover"), "voiceover")
-    bgm_path = resolve_bed(root, meta.get("bgm"), "bgm")
-    voice = load_wav_mono(voice_path) if voice_path else None
-    bgm = load_wav_mono(bgm_path) if bgm_path else None
-    if voice is not None and voice.size == 0:
-        print(f"警告：旁白为空，跳过 {voice_path}")
-        voice = None
-    if bgm is not None and bgm.size == 0:
-        print(f"警告：BGM 为空，跳过 {bgm_path}")
-        bgm = None
-    if voice is not None:
-        voice = fit(voice, n)
-    if bgm is not None:
-        bgm = fit(bgm, n)
+    if total_duration <= 0:
+        total_duration = len(png_files) / float(fps)
 
-    mix = np.zeros(n, dtype=np.float32)
-    used_audio = False
-    if bgm is not None and voice is not None and float(np.max(np.abs(voice))) > 1e-4:
-        mix += bgm * sidechain_duck(voice, SR) * np.float32(0.55)
-        used_audio = True
-        print(f"BGM {bgm_path} 已按旁白做 sidechain ducking")
-    elif bgm is not None:
-        mix += bgm * np.float32(0.35)
-        used_audio = True
-        print(f"BGM {bgm_path} 无有效旁白，固定增益 0.35，不做 ducking")
+    # 确定帧文件名模式（如 frame_%06d.png）
+    sample_stem = png_files[0].stem  # e.g. frame_000001
+    num_part = sample_stem.split("_")[-1]
+    pattern = frames_dir / f"frame_%0{len(num_part)}d.png"
+    start_number = int(num_part)
 
-    folders = sfx_dirs(root)
-    sfx_cache: dict[str, np.ndarray] = {}
-    sfx_hits = 0
-    sfx_misses = 0
-    for scene in scenes:
-        if not isinstance(scene, dict):
-            continue
-        for cue in scene.get("sfxCues") or []:
-            if not isinstance(cue, dict) or "id" not in cue:
-                continue
-            cue_id = str(cue["id"])
-            try:
-                at = float(cue.get("atSec", scene.get("startSec", 0)))
-            except (TypeError, ValueError):
-                print(f"警告：音效时间无效，跳过 {cue_id}")
-                continue
-            wav = find_sfx(folders, cue_id)
-            if wav is None:
-                sfx_misses += 1
-                print(f"跳过音效 {cue_id}（sfx/ 与 assets/sfx/ 都没有）")
-                continue
-            key = str(wav)
-            if key not in sfx_cache:
-                sfx_cache[key] = load_wav_mono(wav)
-            clip = sfx_cache[key]
-            if clip.size == 0:
-                continue
-            a0 = int(round(at * SR))
-            if a0 >= n or a0 < 0:
-                print(f"跳过音效 {cue_id}：触发点 {at:.3f}s 超出成片")
-                continue
-            a1 = min(n, a0 + clip.size)
-            mix[a0:a1] += clip[: a1 - a0] * np.float32(0.55)
-            sfx_hits += 1
-            used_audio = True
-    if sfx_hits or sfx_misses:
-        print(f"音效命中 {sfx_hits}，跳过 {sfx_misses}")
+    voice_path = resolve_voiceover(project_dir, meta)
+    bgm_path = resolve_bgm(project_dir, meta)
+    has_bgm = bgm_path is not None
+    sfx_events = collect_sfx_events(project_dir, storyboard, total_duration)
 
-    if voice is not None:
-        mix += voice * np.float32(1.0)
-        used_audio = True
-        print(f"旁白 {voice_path}")
+    if voice_path:
+        v_dur = probe_duration(voice_path)
+        if v_dur and v_dur > total_duration:
+            total_duration = v_dur
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    mix_path = None
-    if used_audio and float(np.max(np.abs(mix))) > 1e-6:
-        peak = float(np.max(np.abs(mix))) + 1e-9
-        if peak > 0.98:
-            mix = mix * np.float32(0.98 / peak)
-            print(f"混音峰值 {peak:.3f}，已限幅到 0.98")
-        mix_path = root / "build" / "mix.wav"
-        write_wav(mix_path, mix, SR)
-        print(f"混音已写入 {mix_path}，时长 {n / SR:.3f}s")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd: list[str] = [
+        "ffmpeg",
+        "-y",
+        "-framerate",
+        str(fps),
+        "-start_number",
+        str(start_number),
+        "-i",
+        str(pattern),
+    ]
+
+    inputs_meta: list[tuple[str, int]] = []  # (kind, input_index)
+    next_idx = 1
+
+    if voice_path:
+        cmd.extend(["-i", str(voice_path)])
+        inputs_meta.append(("voice", next_idx))
+        next_idx += 1
+
+    if has_bgm:
+        cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
+        inputs_meta.append(("bgm", next_idx))
+        next_idx += 1
+
+    for sfx_path, _, _ in sfx_events:
+        cmd.extend(["-i", str(sfx_path)])
+        inputs_meta.append(("sfx", next_idx))
+        next_idx += 1
+
+    has_any_audio = len(inputs_meta) > 0
+
+    if has_any_audio:
+        filter_parts: list[str] = []
+        mix_labels: list[str] = []
+
+        voice_idx = next((idx for kind, idx in inputs_meta if kind == "voice"), None)
+        bgm_idx = next((idx for kind, idx in inputs_meta if kind == "bgm"), None)
+        sfx_indices = [idx for kind, idx in inputs_meta if kind == "sfx"]
+
+        if voice_idx is not None:
+            # sidechaincompress 会吃掉旁白轨，混音前先拆成两路。
+            if bgm_idx is not None:
+                filter_parts.append(
+                    f"[{voice_idx}:a]aresample=48000,apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,asplit=2[v_mix][v_sc]"
+                )
+                mix_labels.append("[v_mix]")
+            else:
+                filter_parts.append(
+                    f"[{voice_idx}:a]aresample=48000,apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS[v_clean]"
+                )
+                mix_labels.append("[v_clean]")
+
+        if bgm_idx is not None:
+            if voice_idx is not None:
+                # 有人声时自动压低背景音乐音量（sidechaincompress），无声段落保持适中底噪
+                filter_parts.append(
+                    f"[{bgm_idx}:a]aresample=48000,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,volume=0.22[bgm_raw]"
+                )
+                filter_parts.append(
+                    "[bgm_raw][v_sc]sidechaincompress=threshold=0.03:ratio=6:attack=50:release=300:makeup=1[bgm_ducked]"
+                )
+                mix_labels.append("[bgm_ducked]")
+            else:
+                filter_parts.append(
+                    f"[{bgm_idx}:a]aresample=48000,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,volume=0.35[bgm_only]"
+                )
+                mix_labels.append("[bgm_only]")
+
+        for i, (sfx_idx, (_, at_sec, vol_val)) in enumerate(zip(sfx_indices, sfx_events)):
+            delay_ms = max(0, int(round(at_sec * 1000)))
+            lbl = f"[sfx_{i}]"
+            filter_parts.append(
+                f"[{sfx_idx}:a]aresample=48000,volume={vol_val:.3f},adelay={delay_ms}|{delay_ms},apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS{lbl}"
+            )
+            mix_labels.append(lbl)
+
+        if len(mix_labels) == 1:
+            only_lbl = mix_labels[0]
+            filter_parts.append(f"{only_lbl}anull[a_out]")
+        else:
+            joined = "".join(mix_labels)
+            filter_parts.append(
+                f"{joined}amix=inputs={len(mix_labels)}:duration=first:normalize=0,alimiter=limit=0.95[a_out]"
+            )
+
+        cmd.extend([
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "0:v:0",
+            "-map",
+            "[a_out]",
+        ])
     else:
-        print("没有可用音轨，只编码视频")
+        cmd.extend(["-map", "0:v:0"])
 
-    encode(frames_dir, pad, fps, out, mix_path)
-    print(f"OUT {out}")
+    cmd.extend([
+        "-t",
+        f"{total_duration:.3f}",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+    ])
+
+    if has_any_audio:
+        cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"])
+
+    cmd.append(str(output_mp4))
+
+    print(
+        f"[compose_mp4] 开始合成: 旁白={'有' if voice_path else '无'}, "
+        f"BGM={'有' if has_bgm else '无'}, 音效数={len(sfx_events)}, 时长={total_duration:.2f}s"
+    )
+    run_cmd(cmd)
+    print(f"[compose_mp4] 成片已导出: {output_mp4}")
 
 
 if __name__ == "__main__":
