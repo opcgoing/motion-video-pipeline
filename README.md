@@ -1,8 +1,8 @@
-# motion-video-pipeline
+# motionpipe
 
 一套给 Agent 用的技能，加上可复用的截帧和合成脚本，用来做高质量动效短片。**不使用生成式视频模型。**
 
-完整流程分成四步：上游筹备、下游分镜与动效页、逐帧截图、混音封装。Agent 先按 `github-video-prep` 把 GitHub 项目或口述资料整理成 `brief.md`、`assets/script.txt` 和分镜初稿，再按 `motion-video-pipeline` 校准 `build/storyboard.json`，写出确定性的 HTML5 页面（内联 SVG、CSS、Canvas 或 GSAP）。页面必须提供 `window.renderAt(timeSec)`。无头浏览器按 `1/fps` 截成 PNG 序列，ffmpeg 混音后得到 `output/final_video.mp4`。
+完整流程分成四步：上游筹备、下游分镜与动效页、逐帧截图、混音封装。Agent 先按 `github-video-prep` 把 GitHub 项目或口述资料整理成 `brief.md`、`assets/script.txt` 和分镜初稿，再按 `motionpipe` 校准 `build/storyboard.json`，写出确定性的 HTML5 页面（内联 SVG、CSS、Canvas 或 GSAP）。页面必须提供 `window.renderAt(timeSec)`。无头浏览器按 `1/fps` 截成 PNG 序列，ffmpeg 混音后得到 `output/final_video.mp4`。
 
 这不是一键成片的网站，也不是视频生成模型。要真正跑出一部片子，机器上需要 Node.js、ffmpeg、Playwright Chromium（或本机 Chrome / Chromium），以及一个能执行本技能、能跑命令的 Agent（Cursor、Claude Code 或同类工具）。把这套文件贴进任意聊天机器人，并不会渲染出成片。
 
@@ -11,7 +11,7 @@
 | 顺序 | 组件 | 角色 | 什么时候触发 | 输入 → 输出 |
 | --- | --- | --- | --- | --- |
 | 1 | `github-video-prep` | 策划与编剧 | 新建项目、丢入 GitHub 链接时 | GitHub 链接/资料 → `brief.md`、`assets/script.txt`、`build/storyboard.json` 初稿 |
-| 2 | `motion-video-pipeline` | 导演与前端动效师 | 筹备包就绪、素材放进 `assets/` 后 | `brief.md` + `assets/` → 校准版 `storyboard.json`、`build/scene.html`、`build/subtitles.srt` |
+| 2 | `motionpipe` | 导演与前端动效师 | 筹备包就绪、素材放进 `assets/` 后 | `brief.md` + `assets/` → 校准版 `storyboard.json`、`build/scene.html`、`build/subtitles.srt` |
 | 3 | `scripts/render_frames.js` | 定格拍图机 | `scene.html` 生成后自动运行 | `build/scene.html` + `storyboard.json` → `build/frames/frame_*.png` |
 | 4 | `scripts/compose_mp4.py` | 后期混音与打包机 | 帧序列截取完成后自动运行 | `build/frames/*.png` + 旁白 / BGM / `sfx/` → `output/final_video.mp4` |
 
@@ -45,7 +45,7 @@
 
    对 Agent 说一句话：
 
-   > 按 `motion-video-pipeline` 处理当前目录，先给我看分镜表。
+   > 按 `motionpipe` 处理当前目录，先给我看分镜表。
 
    扫一眼分镜表，确认旁白长短和素材编号没有对错，回复「确认，直接导出 MP4」。Agent 会校准 `build/storyboard.json`，写出 `build/scene.html` 和 `build/subtitles.srt`。字幕画在页面上；SRT 只供校对，合成时不会再封进 MP4。
 
@@ -63,7 +63,7 @@
 技能正文在：
 
 - [`skills/github-video-prep/SKILL.md`](skills/github-video-prep/SKILL.md)：上游策划与编剧
-- [`skills/motion-video-pipeline/SKILL.md`](skills/motion-video-pipeline/SKILL.md)：下游分镜、动效和出片
+- [`skills/motionpipe/SKILL.md`](skills/motionpipe/SKILL.md)：下游分镜、动效和出片
 
 安装一次即可，不必每支片子复制一份。
 
@@ -72,18 +72,18 @@
 本仓库已经放了相同内容：
 
 - `.cursor/skills/github-video-prep/SKILL.md`
-- `.cursor/skills/motion-video-pipeline/SKILL.md`
+- `.cursor/skills/motionpipe/SKILL.md`
 
 在本仓库根目录里开 Agent，可以直接使用。若要给别的项目或所有项目用，把整个目录复制过去：
 
-- 某个项目：`<项目>/.cursor/skills/github-video-prep/` 与 `<项目>/.cursor/skills/motion-video-pipeline/`
-- 个人技能：`~/.cursor/skills/github-video-prep/` 与 `~/.cursor/skills/motion-video-pipeline/`
+- 某个项目：`<项目>/.cursor/skills/github-video-prep/` 与 `<项目>/.cursor/skills/motionpipe/`
+- 个人技能：`~/.cursor/skills/github-video-prep/` 与 `~/.cursor/skills/motionpipe/`
 
 复制来源用 `skills/` 下对应目录，不要只复制半份说明。
 
 ### Claude Code
 
-把 `skills/github-video-prep/` 和 `skills/motion-video-pipeline/` 复制到：
+把 `skills/github-video-prep/` 和 `skills/motionpipe/` 复制到：
 
 - 某个项目：`<项目>/.claude/skills/<skill-name>/`
 - 个人技能：`~/.claude/skills/<skill-name>/`
@@ -114,7 +114,7 @@ npx playwright install chromium
 克隆下来的仓库就是一支片子的工作目录。
 
 ```text
-motion-video-pipeline/
+motionpipe/
 ├── brief.md            # 你填写，或由 github-video-prep 生成
 ├── assets/             # 你放置，全可选。上游会写入 script.txt
 ├── sfx/                # 可选音效。仓库带三份合成占位音
@@ -177,7 +177,7 @@ motion-video-pipeline/
 
 ## 参与贡献
 
-生产规则以 `skills/github-video-prep/SKILL.md` 和 `skills/motion-video-pipeline/SKILL.md` 为准。`.cursor/skills/` 下的同名副本必须与它们保持字节级一致。改完运行：
+生产规则以 `skills/github-video-prep/SKILL.md` 和 `skills/motionpipe/SKILL.md` 为准。`.cursor/skills/` 下的同名副本必须与它们保持字节级一致。改完运行：
 
 ```bash
 npm run check:skill
@@ -193,4 +193,4 @@ npm run check:skill
 
 作者：opcgoing（@bigwhiteleo） · https://opcgoing.com
 
-建议的 GitHub 仓库名：`motion-video-pipeline`。
+建议的 GitHub 仓库名：`motionpipe`。
