@@ -41,8 +41,8 @@ description: 根据用户提供的交接单（brief.md）与素材目录（asset
 ## 4. 执行步骤
 
 ### 阶段一：输入解析与分镜时间轴（`build/storyboard.json`）
-1. 解析 `brief.md`（主题、卖点、画幅分辨率、帧率、风格偏好），扫描 `assets/` 与 `sfx/` 真实可用文件，明确区分 `ref_style.*`（仅参考）与 `01_xxx`（正片素材）。
-2. 确定总时长与每幕起止秒数（`scene[i].endSec === scene[i+1].startSec`），写入 `build/storyboard.json`（包含 `meta` 与每幕的 `id`、`startSec`、`endSec`、`assets`、`fallbackVisual`、`visualPrompt`、`motionCue`、`narration`、`subtitles`、`sfxCues`）。`meta` 至少包含正数 `width`、`height`、`fps`、`durationSec`；有旁白或 BGM 时把相对路径写入 `meta.voiceover`、`meta.bgm`。
+1. 解析 `brief.md`（主题、卖点、画幅分辨率、帧率、风格偏好），扫描 `assets/` 与 `sfx/` 真实可用文件，明确区分 `ref_style.*`（仅参考）与 `01_xxx`（正片素材）。若上游 `github-video-prep` 已写出分镜初稿，在此校准时间轴、素材映射与音效点，不要另起一份互不相干的分镜。
+2. 确定总时长与每幕起止秒数（`scene[i].endSec === scene[i+1].startSec`），写入 `build/storyboard.json`（包含 `meta` 与每幕的 `id`、`startSec`、`endSec`、`assets`、`fallbackVisual`、`visualPrompt`、`motionCue`、`narration`、`subtitles`、`sfxCues`）。`meta` 至少包含正数 `width`、`height`、`fps`，以及总时长 `totalDurationSec`（也接受旧字段 `durationSec`）。有旁白时把相对路径写入 `meta.audioSource`（也接受旧字段 `meta.voiceover`）；有 BGM 时写入 `meta.bgm`。音效点优先写 `sfxCues[].type`，也接受旧字段 `sfxCues[].id`。
 3. 向用户展示分镜对齐简表，等待确认。
 
 ### 阶段二：动效生成与 MP4 渲染导出
@@ -59,15 +59,16 @@ description: 根据用户提供的交接单（brief.md）与素材目录（asset
 
 ```bash
 npm install
+npx playwright install chromium
 node scripts/render_frames.js
 python3 scripts/compose_mp4.py
 ```
 
-- 分辨率、帧率、时长只信 `build/storyboard.json` 的 `meta.width`、`meta.height`、`meta.fps`、`meta.durationSec`。第 `i` 帧的时间是 `i / fps`（从 0 起）。成片画面时长为 `总帧数 / fps`。
+- 分辨率、帧率、时长只信 `build/storyboard.json` 的 `meta.width`、`meta.height`、`meta.fps`，以及 `meta.totalDurationSec`（旧分镜里的 `meta.durationSec` 同样有效）。第 `i` 帧的时间是 `i / fps`（从 0 起）。
 - `build/scene.html` 必须定义 `window.renderAt(timeSec)`。它可以返回 Promise（例如需要 seek `<video>`）。同一 `timeSec` 必须得到同一帧。
-- 页面引用的图片、字体和 GSAP 用相对路径放在项目内，由截帧脚本在 `127.0.0.1` 上的静态服务提供。截帧时不要依赖外网 CDN。
+- 页面引用的图片、字体、JSON 和 GSAP 用相对路径放在项目内。截帧脚本用 Playwright 打开页面，并在 `127.0.0.1` 上提供静态服务，这样 `fetch()` 和 ES module 也能加载相对资源。截帧时不要依赖外网 CDN。
 - 渲染机需要能显示中文的字体（Noto Sans CJK、思源黑体、文泉驿微米黑、苹方或微软雅黑均可）。
-- 旁白默认 `assets/voiceover.mp3`，BGM 默认 `assets/bgm.mp3`（也接受 wav / m4a / aac / ogg / flac）。改路径时写入 `meta.voiceover`、`meta.bgm`。
-- 音效目录优先项目根目录 `sfx/`，其次 `assets/sfx/`。文件名与 `sfxCues[].id` 相同。没有同名文件时，按 `sfx/README.md` 的别名表查找 `whoosh` / `pop` / `tick`。仍然没有就跳过该条，不中断。
+- 旁白查找顺序：`meta.audioSource`、旧字段 `meta.voiceover`、`assets/voiceover.*`、`build/voiceover.*`。BGM 查找顺序：`meta.bgm`、`assets/bgm.*`。扩展名接受 mp3 / wav / m4a / aac / ogg / flac。
+- 音效目录优先项目根目录 `sfx/`，其次 `assets/sfx/`。文件名与 `sfxCues[].type` 或旧字段 `sfxCues[].id` 相同。没有同名文件时，按 `sfx/README.md` 的别名表查找 `whoosh` / `pop` / `tick`。仍然没有就跳过该条，不中断。
 - 有旁白且有 BGM 时，对 BGM 做 sidechain ducking。没有任何音轨时只出画面，不编 AAC。
 - 成片路径固定为 `output/final_video.mp4`。

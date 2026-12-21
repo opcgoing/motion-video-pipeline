@@ -1,1 +1,1 @@
-numpy>=1.26
+# compose_mp4.py 只依赖系统里的 ffmpeg 与 ffprobe，不再需要额外的 Python 包。
